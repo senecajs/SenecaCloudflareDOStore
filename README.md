@@ -110,6 +110,25 @@ const { storage } = seneca.export('CloudflareDOStore/native')()
 
 Returns the raw `DurableObjectStorage` instance for direct access.
 
+## Test
+
+The tests run on the Node.js test runner (`node:test`) with
+`node:assert/strict`, on Node.js 24 or later (`.nvmrc` selects 24):
+
+```sh
+npm install
+npm test
+```
+
+The tests are TypeScript. `npm test` compiles them with `src/` into
+`dist-test/` with `tsc -p test`, runs them and prints a coverage report
+of `src/`. Run the tests whose names match a pattern with
+`TEST_PATTERN='crud' npm run test-some`.
+
+Tests run against real Durable Object storage in
+[Miniflare](https://miniflare.dev), and against an in-memory mock. They
+need no Cloudflare account or credentials.
+
 ## License
 
 Copyright (c) 2024 the Seneca Project Contributors, MIT License.

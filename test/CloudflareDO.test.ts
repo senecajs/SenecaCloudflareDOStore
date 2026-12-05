@@ -1,5 +1,9 @@
 /* Copyright © 2024 Seneca Project Contributors, MIT License. */
 
+import Path from 'node:path'
+import { describe, test, before, after, beforeEach, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+
 import Seneca from 'seneca'
 import type {} from '@seneca/entity'
 import { Miniflare } from 'miniflare'
@@ -26,10 +30,14 @@ export default { fetch() { return new Response('ok') } }
 
 type StorageKind = 'mock' | 'durable-object' | 'durable-object-sqlite'
 
+// npm test runs this file compiled, from dist-test/test. The Worker bundle
+// resolves its imports from test/, so it bundles the store from src/.
+const TEST_DIR = Path.join(__dirname, '..', '..', 'test')
+
 let mf: Miniflare
 let objectCount = 0
 
-beforeAll(async () => {
+before(async () => {
   mf = new Miniflare({
     modules: true,
     script: DO_SCRIPT,
@@ -42,20 +50,20 @@ beforeAll(async () => {
   await mf.ready
 })
 
-afterAll(async () => {
+after(async () => {
   await mf.dispose()
 })
 
 describe('CloudflareDOStore', () => {
   test('load-plugin', async () => {
-    expect(CloudflareDOStore).toBeDefined()
-    expect(CloudflareDOStoreDoc).toBeDefined()
+    assert.notEqual(CloudflareDOStore, undefined)
+    assert.notEqual(CloudflareDOStoreDoc, undefined)
 
     const storage = await makeStorage('durable-object')
     const seneca = await makeSeneca(storage)
 
-    expect(seneca.export('CloudflareDOStore/native')).toBeDefined()
-    expect(seneca.export('CloudflareDOStore/native')().storage).toBe(storage)
+    assert.notEqual(seneca.export('CloudflareDOStore/native'), undefined)
+    assert.equal(seneca.export('CloudflareDOStore/native')().storage, storage)
     await seneca.close()
   })
 
@@ -64,12 +72,13 @@ describe('CloudflareDOStore', () => {
     const seneca = await makeSeneca(storage, { prefix: 'p1', suffix: 's1' })
 
     const ent = await seneca.entity('foo/bar').data$({ x: 1 }).save$()
-    expect(await storage.get('p1/foo/bar/s1/' + ent.id)).toEqual(
+    assert.equal(
+      await storage.get('p1/foo/bar/s1/' + ent.id),
       JSON.stringify({ x: 1, id: ent.id }),
     )
 
     const loaded = await seneca.entity('foo/bar').load$(ent.id)
-    expect(loaded).toMatchObject({ id: ent.id, x: 1 })
+    assert.partialDeepStrictEqual(loaded, { id: ent.id, x: 1 })
     await seneca.close()
   })
 
@@ -81,13 +90,13 @@ describe('CloudflareDOStore', () => {
     })
 
     const a = await seneca.entity('gen/item').data$({ x: 1 }).save$()
-    expect(a.id).toEqual('gen-1')
+    assert.equal(a.id, 'gen-1')
 
     // undefined from the option: the entity plugin generates the id.
     const b = await seneca.entity('gen/other').data$({ x: 2 }).save$()
-    expect(typeof b.id).toEqual('string')
-    expect(b.id.length).toBeGreaterThan(0)
-    expect(b.id).not.toMatch(/^gen-/)
+    assert.equal(typeof b.id, 'string')
+    assert.ok(b.id.length > 0)
+    assert.doesNotMatch(b.id, /^gen-/)
     await seneca.close()
   })
 
@@ -99,9 +108,10 @@ describe('CloudflareDOStore', () => {
         .use('@seneca/entity')
         .use(CloudflareDOStore, bad)
       await seneca.ready()
-      expect(errs.map((err: any) => err.code)).toEqual([
-        'invalid_plugin_option',
-      ])
+      assert.deepEqual(
+        errs.map((err: any) => err.code),
+        ['invalid_plugin_option'],
+      )
       await seneca.close()
     }
   })
@@ -123,48 +133,54 @@ describe('CloudflareDOStore', () => {
     }
     const seneca = await makeSeneca(failing, {}, 'silent')
 
-    await expect(
-      seneca.entity('foo/bar').data$({ x: 1 }).save$(),
-    ).rejects.toThrow('put failed')
-    await expect(seneca.entity('foo/bar').load$('i0')).rejects.toThrow(
-      'get failed',
-    )
-    await expect(seneca.entity('foo/bar').list$({})).rejects.toThrow(
-      'list failed',
-    )
-    await expect(seneca.entity('foo/bar').remove$('i0')).rejects.toThrow(
-      'delete failed',
-    )
+    await assert.rejects(seneca.entity('foo/bar').data$({ x: 1 }).save$(), {
+      message: /put failed/,
+    })
+    await assert.rejects(seneca.entity('foo/bar').load$('i0'), {
+      message: /get failed/,
+    })
+    await assert.rejects(seneca.entity('foo/bar').list$({}), {
+      message: /list failed/,
+    })
+    await assert.rejects(seneca.entity('foo/bar').remove$('i0'), {
+      message: /delete failed/,
+    })
     await seneca.close()
   })
 
   test('utils.resolveKeyPrefix', async () => {
-    const { resolveKeyPrefix } = CloudflareDOStore['utils']
+    const { resolveKeyPrefix } = (CloudflareDOStore as any).utils
     const s = Seneca({ legacy: false }).test().use('@seneca/entity')
     await s.ready()
 
-    expect(resolveKeyPrefix(s.make('foo'), { prefix: '', suffix: '' })).toEqual(
+    assert.equal(
+      resolveKeyPrefix(s.make('foo'), { prefix: '', suffix: '' }),
       'foo',
     )
-    expect(
+    assert.equal(
       resolveKeyPrefix(s.make('foo/bar'), { prefix: 'p', suffix: '' }),
-    ).toEqual('p/foo/bar')
-    expect(
+      'p/foo/bar',
+    )
+    assert.equal(
       resolveKeyPrefix(s.make('foo/bar'), {
         prefix: '',
         suffix: 's',
         map: { '-/foo/bar': 'custom' },
       }),
-    ).toEqual('custom')
+      'custom',
+    )
   })
 })
 
 // The entity tests run against real Durable Object storage in Miniflare,
 // with both storage backends, and against the in-memory mock below. Each
 // test gets a new Durable Object, so it starts with empty storage.
-describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
-  'crud (%s)',
-  (kind) => {
+for (const kind of [
+  'durable-object',
+  'durable-object-sqlite',
+  'mock',
+] as const) {
+  describe(`crud (${kind})`, () => {
     let seneca: any
 
     beforeEach(async () => {
@@ -181,16 +197,16 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
         .data$({ x: 1, y: 'hello' })
         .save$()
 
-      expect(ent.id).toBeDefined()
-      expect(ent).toMatchObject({ x: 1, y: 'hello' })
+      assert.notEqual(ent.id, undefined)
+      assert.partialDeepStrictEqual(ent, { x: 1, y: 'hello' })
 
       const loaded = await seneca.entity('foo/bar').load$(ent.id)
-      expect(loaded).toMatchObject({ id: ent.id, x: 1, y: 'hello' })
+      assert.partialDeepStrictEqual(loaded, { id: ent.id, x: 1, y: 'hello' })
     })
 
     test('load missing returns null', async () => {
       const loaded = await seneca.entity('foo/bar').load$('no-such-id')
-      expect(loaded).toEqual(null)
+      assert.equal(loaded, null)
     })
 
     test('list all', async () => {
@@ -199,7 +215,7 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
       await seneca.entity('list/item').data$({ n: 3 }).save$()
 
       const list = await seneca.entity('list/item').list$({})
-      expect(list.length).toEqual(3)
+      assert.equal(list.length, 3)
     })
 
     test('list with field filter', async () => {
@@ -208,8 +224,11 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
       await seneca.entity('filter/item').data$({ color: 'red' }).save$()
 
       const list = await seneca.entity('filter/item').list$({ color: 'red' })
-      expect(list.length).toEqual(2)
-      expect(list.every((e: any) => e.color === 'red')).toBe(true)
+      assert.equal(list.length, 2)
+      assert.equal(
+        list.every((e: any) => e.color === 'red'),
+        true,
+      )
     })
 
     test('list with sort$', async () => {
@@ -219,11 +238,11 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
 
       const asc = await seneca.entity('sort/item').list$({ sort$: { n: 1 } })
       const vals = asc.map((e: any) => e.n)
-      expect(vals).toEqual([1, 2, 3])
+      assert.deepEqual(vals, [1, 2, 3])
 
       const desc = await seneca.entity('sort/item').list$({ sort$: { n: -1 } })
       const valsDesc = desc.map((e: any) => e.n)
-      expect(valsDesc).toEqual([3, 2, 1])
+      assert.deepEqual(valsDesc, [3, 2, 1])
     })
 
     test('list with limit$ and skip$', async () => {
@@ -234,7 +253,10 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
       const page = await seneca
         .entity('page/item')
         .list$({ sort$: { i: 1 }, limit$: 2, skip$: 1 })
-      expect(page.map((e: any) => e.i)).toEqual([1, 2])
+      assert.deepEqual(
+        page.map((e: any) => e.i),
+        [1, 2],
+      )
     })
 
     test('list with fields$', async () => {
@@ -247,8 +269,8 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
         .entity('foo/bar')
         .list$({ id: ent.id, fields$: ['a'] })
 
-      expect(list[0].a).toEqual(1)
-      expect(list[0].b).toBeUndefined()
+      assert.equal(list[0].a, 1)
+      assert.equal(list[0].b, undefined)
     })
 
     test('remove by id', async () => {
@@ -257,7 +279,7 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
       await seneca.entity('foo/bar').remove$(ent.id)
 
       const loaded = await seneca.entity('foo/bar').load$(ent.id)
-      expect(loaded).toEqual(null)
+      assert.equal(loaded, null)
     })
 
     test('remove with all$', async () => {
@@ -268,8 +290,11 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
       await seneca.entity('del/item').remove$({ tag: 'x', all$: true })
 
       const remaining = await seneca.entity('del/item').list$({})
-      expect(remaining.length).toEqual(1)
-      expect(remaining.every((e: any) => e.tag !== 'x')).toBe(true)
+      assert.equal(remaining.length, 1)
+      assert.equal(
+        remaining.every((e: any) => e.tag !== 'x'),
+        true,
+      )
     })
 
     test('remove first match', async () => {
@@ -279,7 +304,7 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
       await seneca.entity('one/item').remove$({ tag: 'z' })
 
       const remaining = await seneca.entity('one/item').list$({ tag: 'z' })
-      expect(remaining.length).toEqual(1)
+      assert.equal(remaining.length, 1)
     })
 
     test('load by query', async () => {
@@ -287,10 +312,10 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
       await seneca.entity('q/item').data$({ k: 'b', v: 2 }).save$()
 
       const loaded = await seneca.entity('q/item').load$({ k: 'b' })
-      expect(loaded).toMatchObject({ k: 'b', v: 2 })
+      assert.partialDeepStrictEqual(loaded, { k: 'b', v: 2 })
 
       const missing = await seneca.entity('q/item').load$({ k: 'c' })
-      expect(missing).toEqual(null)
+      assert.equal(missing, null)
     })
 
     test('update existing entity', async () => {
@@ -298,10 +323,10 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
 
       ent.x = 2
       const updated = await ent.save$()
-      expect(updated.x).toEqual(2)
+      assert.equal(updated.x, 2)
 
       const loaded = await seneca.entity('foo/bar').load$(ent.id)
-      expect(loaded.x).toEqual(2)
+      assert.equal(loaded.x, 2)
     })
 
     test('concurrent saves produce unique ids and intact data', async () => {
@@ -318,7 +343,7 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
 
       // Every save must have returned a unique id.
       const ids = saved.map((e: any) => e.id)
-      expect(new Set(ids).size).toEqual(N)
+      assert.equal(new Set(ids).size, N)
 
       // Re-load every entity concurrently and verify the payload is intact.
       const loaded = await Promise.all(
@@ -326,18 +351,18 @@ describe.each(['durable-object', 'durable-object-sqlite', 'mock'] as const)(
       )
 
       for (let i = 0; i < N; i++) {
-        expect(loaded[i]).not.toBeNull()
-        expect(loaded[i].id).toEqual(saved[i].id)
-        expect(loaded[i].n).toEqual(saved[i].n)
-        expect(loaded[i].label).toEqual(saved[i].label)
+        assert.notEqual(loaded[i], null)
+        assert.equal(loaded[i].id, saved[i].id)
+        assert.equal(loaded[i].n, saved[i].n)
+        assert.equal(loaded[i].label, saved[i].label)
       }
 
       // The total count in storage must equal N — no writes were lost or doubled.
       const all = await seneca.entity('race/item').list$({ limit$: N + 1 })
-      expect(all.length).toEqual(N)
+      assert.equal(all.length, N)
     })
-  },
-)
+  })
+}
 
 // Seneca, @seneca/entity and this store run inside a Durable Object in
 // workerd, with the object's own ctx.storage passed as the do.storage
@@ -394,10 +419,10 @@ describe('inside workerd', () => {
       const ns = await worker.getDurableObjectNamespace('SENECA_DO')
       const stub: any = ns.get(ns.idFromName('workerd'))
       const out = await stub.run()
-      expect(out.loaded).toMatchObject({ n: 1 })
-      expect(out.list).toEqual([2, 1])
-      expect(out.gone).toEqual(null)
-      expect(out.same).toEqual(true)
+      assert.partialDeepStrictEqual(out.loaded, { n: 1 })
+      assert.deepEqual(out.list, [2, 1])
+      assert.equal(out.gone, null)
+      assert.equal(out.same, true)
     } finally {
       await worker.dispose()
     }
@@ -409,7 +434,7 @@ describe('inside workerd', () => {
 // needs through the nodejs_compat flag.
 async function bundleWorker(contents: string) {
   const out = await build({
-    stdin: { contents, resolveDir: __dirname, loader: 'ts' },
+    stdin: { contents, resolveDir: TEST_DIR, loader: 'ts' },
     bundle: true,
     platform: 'node',
     format: 'esm',
