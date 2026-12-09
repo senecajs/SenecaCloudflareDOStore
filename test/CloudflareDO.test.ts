@@ -260,10 +260,7 @@ for (const kind of [
     })
 
     test('list with fields$', async () => {
-      const ent = await seneca
-        .entity('foo/bar')
-        .data$({ a: 1, b: 2 })
-        .save$()
+      const ent = await seneca.entity('foo/bar').data$({ a: 1, b: 2 }).save$()
 
       const list = await seneca
         .entity('foo/bar')
@@ -337,7 +334,10 @@ for (const kind of [
       // runtime; with the mock, the test checks the promise handling.
       const saved = await Promise.all(
         Array.from({ length: N }, (_, i) =>
-          seneca.entity('race/item').data$({ n: i, label: `item-${i}` }).save$(),
+          seneca
+            .entity('race/item')
+            .data$({ n: i, label: `item-${i}` })
+            .save$(),
         ),
       )
 
@@ -493,11 +493,13 @@ function makeMockStorage() {
     async delete(key: string) {
       return data.delete(key)
     },
-    async list(opts: {
-      prefix?: string
-      limit?: number
-      reverse?: boolean
-    } = {}) {
+    async list(
+      opts: {
+        prefix?: string
+        limit?: number
+        reverse?: boolean
+      } = {},
+    ) {
       let entries = [...data.entries()]
       if (opts.prefix) {
         entries = entries.filter(([k]) => k.startsWith(opts.prefix!))
